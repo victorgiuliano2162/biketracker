@@ -1,0 +1,43 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: biketracker-db
+  namespace: biketracker
+spec:
+  # 1 Primary + 2 Standby (streaming replication + failover automático)
+  instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgis:16-3.4
+
+  bootstrap:
+    initdb:
+      database: postgres
+      owner: biketracker
+      secret:
+        name: biketracker-db-auth
+      postInitSQL:
+        - CREATE EXTENSION IF NOT EXISTS postgis;
+
+  storage:
+    size: 2Gi
+    storageClass: local-path
+
+  # Garante exatamente 1 pod PostGIS por nó worker (agent-0, agent-1, agent-2)
+  affinity:
+    nodeSelector:
+      role: worker
+    enablePodAntiAffinity: true
+    topologyKey: kubernetes.io/hostname
+    podAntiAffinityType: required
+
+  resources:
+    requests:
+      memory: "256Mi"
+      cpu: "100m"
+    limits:
+      memory: "512Mi"
+      cpu: "500m"
+
+  # Reduz tempo de detecção de falha do Primary em testes locais
+  startDelay: 30
+  stopDelay: 30
+  failoverDelay: 0

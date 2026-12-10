@@ -1,0 +1,99 @@
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: redirect-https
+  namespace: biketracker
+spec:
+  redirectScheme:
+    scheme: https
+    permanent: true
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: minio-strip-prefix
+  namespace: biketracker
+spec:
+  stripPrefix:
+    prefixes:
+      - /minio
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: minio-headers
+  namespace: biketracker
+spec:
+  headers:
+    customRequestHeaders:
+      Host: "minio:9000"
+      Authorization: ""
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: auth-rate-limit
+  namespace: biketracker
+spec:
+  rateLimit:
+    average: 5
+    period: 1m
+    burst: 5
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: biketracker-http
+  namespace: biketracker
+spec:
+  entryPoints:
+    - web
+  routes:
+    - match: Host(`localhost`)
+      kind: Rule
+      middlewares:
+        - name: redirect-https
+      services:
+        - name: front
+          port: 80
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: biketracker-https
+  namespace: biketracker
+spec:
+  entryPoints:
+    - websecure
+  tls:
+    secretName: biketracker-tls
+  routes:
+    - match: Host(`localhost`) && (Path(`/api/auth/login`) || Path(`/api/auth/forgot-password`))
+      kind: Rule
+      priority: 100
+      middlewares:
+        - name: auth-rate-limit
+      services:
+        - name: app
+          port: 8080
+    - match: Host(`localhost`) && PathPrefix(`/api`)
+      kind: Rule
+      priority: 90
+      services:
+        - name: app
+          port: 8080
+    - match: Host(`localhost`) && PathPrefix(`/minio`)
+      kind: Rule
+      priority: 90
+      middlewares:
+        - name: minio-strip-prefix
+        - name: minio-headers
+      services:
+        - name: minio
+          port: 9000
+    - match: Host(`localhost`) && PathPrefix(`/`)
+      kind: Rule
+      priority: 10
+      services:
+        - name: front
+          port: 80

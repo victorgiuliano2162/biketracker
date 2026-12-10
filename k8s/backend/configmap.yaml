@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: biketracker-backend-config
+  namespace: biketracker
+data:
+  # Aponta sempre para o Service -rw mantido pelo CloudNativePG (Primary atual)
+  SPRING_DATASOURCE_URL: "jdbc:postgresql://biketracker-db-rw:5432/postgres"
+  SPRING_DATASOURCE_USERNAME: "biketracker"
+  MINIO_ENDPOINT: "http://minio:9000"
+  MINIO_PUBLIC_ENDPOINT: "https://localhost/minio"
+  APP_FRONTEND_URL: "https://localhost"
+  JAVA_TOOL_OPTIONS: "-Xms256m -Xmx512m"
