@@ -1,6 +1,6 @@
 {
   "name": "BikeTracker Kubernetes (k3d)",
-  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "image": "mcr.microsoft.com/devcontainers/base:jammy",
   "hostRequirements": {
     "cpus": 4,
     "memory": "8gb",
@@ -9,7 +9,7 @@
   "features": {
     "ghcr.io/devcontainers/features/docker-in-docker:2": {
       "version": "latest",
-      "moby": true
+      "moby": false
     },
     "ghcr.io/devcontainers/features/kubectl-helm-minikube:1": {
       "version": "latest",
