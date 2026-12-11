@@ -1,0 +1,18 @@
+# Configuração de referência para os Nós 2 e 3 (join como k3s server no cluster HA)
+# Em produção, este arquivo é gerado automaticamente em /etc/rancher/k3s/config.yaml
+# pelo script k8s/scripts/install-node.sh --role join
+
+server: "https://192.168.1.240:6443"
+token: "troque-por-um-token-seguro-de-32-chars"
+tls-san:
+  - "192.168.1.240"
+disable:
+  - "servicelb"
+write-kubeconfig-mode: "0644"
+
+# Tuning para detecção rápida de falha de nó (< 60s)
+kube-controller-manager-arg:
+  - "node-monitor-period=2s"
+  - "node-monitor-grace-period=12s"
+kubelet-arg:
+  - "node-status-update-frequency=4s"

@@ -1,12 +1,12 @@
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
-  name: redirect-https
+  name: ha-retry
   namespace: biketracker
 spec:
-  redirectScheme:
-    scheme: https
-    permanent: true
+  retry:
+    attempts: 3
+    initialInterval: 100ms
 ---
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
@@ -49,51 +49,38 @@ spec:
   entryPoints:
     - web
   routes:
-    - match: Host(`localhost`)
-      kind: Rule
-      middlewares:
-        - name: redirect-https
-      services:
-        - name: front
-          port: 80
----
-apiVersion: traefik.io/v1alpha1
-kind: IngressRoute
-metadata:
-  name: biketracker-https
-  namespace: biketracker
-spec:
-  entryPoints:
-    - websecure
-  tls:
-    secretName: biketracker-tls
-  routes:
-    - match: Host(`localhost`) && (Path(`/api/auth/login`) || Path(`/api/auth/forgot-password`))
+    - match: Path(`/api/auth/login`) || Path(`/api/auth/forgot-password`)
       kind: Rule
       priority: 100
       middlewares:
         - name: auth-rate-limit
+        - name: ha-retry
       services:
         - name: app
           port: 8080
-    - match: Host(`localhost`) && PathPrefix(`/api`)
+    - match: PathPrefix(`/api`)
       kind: Rule
       priority: 90
+      middlewares:
+        - name: ha-retry
       services:
         - name: app
           port: 8080
-    - match: Host(`localhost`) && PathPrefix(`/minio`)
+    - match: PathPrefix(`/minio`)
       kind: Rule
       priority: 90
       middlewares:
         - name: minio-strip-prefix
         - name: minio-headers
+        - name: ha-retry
       services:
         - name: minio
           port: 9000
-    - match: Host(`localhost`) && PathPrefix(`/`)
+    - match: PathPrefix(`/`)
       kind: Rule
       priority: 10
+      middlewares:
+        - name: ha-retry
       services:
         - name: front
           port: 80

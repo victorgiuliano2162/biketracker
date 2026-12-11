@@ -1,58 +1,109 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Deploy idempotente e auditável da stack BikeTracker em cluster k3s de 3 servers.
+# Uso:
+#   ./k8s/scripts/deploy.sh                 # Implanta/atualiza toda a stack
+#   ./k8s/scripts/deploy.sh --seed --audit  # Implanta, popula banco 1x e audita requisitos
+
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 K8S_DIR="$ROOT_DIR/k8s"
-CLUSTER_NAME="biketracker"
+ENV_FILE="$K8S_DIR/cluster.env"
 NAMESPACE="biketracker"
-CNPG_VERSION="1.25.1"
+RUN_SEED=false
+RUN_AUDIT=false
 
-echo "==> [1/8] Verificando pré-requisitos..."
-for cmd in docker kubectl k3d; do
+for arg in "$@"; do
+  case "$arg" in
+    --seed)
+      RUN_SEED=true
+      ;;
+    --audit)
+      RUN_AUDIT=true
+      ;;
+    -h|--help)
+      echo "Uso: $0 [--seed] [--audit]"
+      exit 0
+      ;;
+    *)
+      echo "ERRO: argumento desconhecido '$arg'." >&2
+      exit 1
+      ;;
+  esac
+done
+
+echo "==> [1/9] Verificando pré-requisitos..."
+for cmd in kubectl curl python3; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     echo "ERRO: comando '$cmd' não encontrado no PATH." >&2
     exit 1
   fi
 done
 
-if [ ! -f "$ROOT_DIR/.env" ]; then
-  echo "ERRO: arquivo .env não encontrado em $ROOT_DIR/.env" >&2
+if [[ ! -f "$ENV_FILE" ]]; then
+  echo "ERRO: $ENV_FILE não encontrado. Copie k8s/cluster.env.example para k8s/cluster.env." >&2
   exit 1
 fi
 
-if [ ! -f "$ROOT_DIR/nginx/certs/cert.pem" ] || [ ! -f "$ROOT_DIR/nginx/certs/key.pem" ]; then
-  echo "ERRO: certificados TLS não encontrados em $ROOT_DIR/nginx/certs/" >&2
+if [[ ! -f "$ROOT_DIR/.env" ]]; then
+  echo "    Arquivo .env não encontrado — gerando automaticamente via setup-dev.sh..."
+  bash "$ROOT_DIR/setup-dev.sh"
+fi
+
+# shellcheck disable=SC1090
+source "$ENV_FILE"
+
+for var in APP_VIP BACKEND_IMAGE FRONTEND_IMAGE CNPG_VERSION METALLB_VERSION; do
+  if [[ -z "${!var:-}" ]]; then
+    echo "ERRO: variável obrigatória '$var' não definida em $ENV_FILE." >&2
+    exit 1
+  fi
+done
+
+echo "==> [2/9] Verificando 3 nós k3s Ready..."
+READY_NODES=$(kubectl get nodes --no-headers | awk '$2 == "Ready" {count++} END {print count+0}')
+if [[ "$READY_NODES" -lt 3 ]]; then
+  echo "ERRO: esperados 3 nós Ready, encontrados $READY_NODES." >&2
+  kubectl get nodes -o wide >&2
   exit 1
 fi
-
-echo "==> [2/8] Criando cluster k3d '$CLUSTER_NAME' (1 server + 3 workers)..."
-if k3d cluster list -o json | grep -q "\"name\":\"$CLUSTER_NAME\""; then
-  echo "    Cluster '$CLUSTER_NAME' já existe. Reutilizando..."
-  k3d kubeconfig merge "$CLUSTER_NAME" --kubeconfig-switch-context >/dev/null
-else
-  k3d cluster create --config "$K8S_DIR/k3d-config.yaml"
-fi
-
-echo "==> Aguardando todos os nós ficarem Ready..."
-kubectl wait --for=condition=Ready nodes --all --timeout=120s
 kubectl get nodes -o wide
 
-echo "==> [3/8] Instalando operador CloudNativePG (v$CNPG_VERSION)..."
+echo "==> [3/9] Instalando MetalLB (${METALLB_VERSION}) e configurando vIP (${APP_VIP})..."
+kubectl apply -f "https://raw.githubusercontent.com/metallb/metallb/${METALLB_VERSION}/config/manifests/metallb-native.yaml"
+kubectl rollout status deployment/controller -n metallb-system --timeout=180s
+kubectl rollout status daemonset/speaker -n metallb-system --timeout=180s
+
+sed "s|192.168.1.241|${APP_VIP}|g" "$K8S_DIR/01-networking/metallb-pool.yaml" | kubectl apply -f -
+
+echo "==> [4/9] Configurando Traefik como DaemonSet (3 nós) com vIP ${APP_VIP}..."
+sed "s|192.168.1.241|${APP_VIP}|g" "$K8S_DIR/01-networking/traefik-helmchartconfig.yaml" | kubectl apply -f -
+echo "    Aguardando DaemonSet/traefik ficar disponível nos 3 nós..."
+for i in $(seq 1 60); do
+  if kubectl get daemonset traefik -n kube-system >/dev/null 2>&1; then
+    DESIRED=$(kubectl get daemonset traefik -n kube-system -o jsonpath='{.status.desiredNumberScheduled}')
+    READY=$(kubectl get daemonset traefik -n kube-system -o jsonpath='{.status.numberReady}')
+    if [[ -n "$DESIRED" && "$DESIRED" -ge 3 && "$READY" == "$DESIRED" ]]; then
+      echo "    Traefik DaemonSet pronto ($READY/$DESIRED nós)."
+      break
+    fi
+  fi
+  if [[ "$i" -eq 60 ]]; then
+    echo "ERRO: timeout aguardando Traefik DaemonSet em kube-system." >&2
+    exit 1
+  fi
+  sleep 3
+done
+
+echo "==> [5/9] Instalando operador CloudNativePG (v${CNPG_VERSION}) em modo HA (3 réplicas)..."
 kubectl apply --server-side -f \
   "https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-${CNPG_VERSION%.*}/releases/cnpg-${CNPG_VERSION}.yaml"
-
-echo "==> Aguardando operador CloudNativePG ficar pronto..."
+kubectl scale deployment/cnpg-controller-manager -n cnpg-system --replicas=3
 kubectl rollout status deployment/cnpg-controller-manager -n cnpg-system --timeout=180s
 
-echo "==> [4/8] Buildando e importando imagens locais (backend e frontend)..."
-docker build -t biketracker-app:local "$ROOT_DIR/app"
-docker build -t biketracker-front:local "$ROOT_DIR/app-front"
-k3d image import biketracker-app:local biketracker-front:local -c "$CLUSTER_NAME"
+echo "==> [6/9] Criando namespace e Secrets (a partir de .env)..."
+kubectl apply -f "$K8S_DIR/02-database/namespace.yaml"
 
-echo "==> [5/8] Criando namespace e Secrets (a partir de .env e nginx/certs)..."
-kubectl apply -f "$K8S_DIR/namespace.yaml"
-
-# Carrega .env preservando valores sem aspas extras
 set -a
 # shellcheck disable=SC1091
 source "$ROOT_DIR/.env"
@@ -64,7 +115,6 @@ MAIL_USERNAME="${MAIL_USERNAME:-}"
 MAIL_PASSWORD="${MAIL_PASSWORD:-}"
 POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-postgres}"
 
-# Expande \n literais nas chaves PEM (comportamento compatível com docker-compose)
 JWT_PRIVATE_KEY_PARSED="$(printf '%b' "${JWT_PRIVATE_KEY}")"
 JWT_PUBLIC_KEY_PARSED="$(printf '%b' "${JWT_PUBLIC_KEY}")"
 
@@ -85,40 +135,49 @@ kubectl create secret generic biketracker-db-auth \
   --from-literal=password="${POSTGRES_PASSWORD}" \
   --dry-run=client -o yaml | kubectl apply -f -
 
-kubectl create secret tls biketracker-tls \
-  -n "$NAMESPACE" \
-  --cert="$ROOT_DIR/nginx/certs/cert.pem" \
-  --key="$ROOT_DIR/nginx/certs/key.pem" \
-  --dry-run=client -o yaml | kubectl apply -f -
+echo "==> [7/9] Subindo PostGIS HA (1 Primary + 2 Standby) e MinIO Distributed HA (3 pods x 2 PVCs)..."
+kubectl apply -f "$K8S_DIR/02-database/postgres-cluster.yaml"
+kubectl apply -f "$K8S_DIR/03-storage/minio-statefulset.yaml"
 
-echo "==> [6/8] Subindo PostGIS HA (1 Primary + 2 Standby) e MinIO Distributed HA (3 pods x 2 PVCs)..."
-kubectl apply -f "$K8S_DIR/postgres/cluster.yaml"
-kubectl apply -f "$K8S_DIR/minio/statefulset.yaml"
-
-echo "==> Aguardando cluster PostGIS ficar saudável (3 instâncias)..."
 kubectl wait --for=condition=Ready cluster/biketracker-db -n "$NAMESPACE" --timeout=300s
-
-echo "==> Aguardando MinIO Distributed ficar pronto (3 pods)..."
 kubectl rollout status statefulset/minio -n "$NAMESPACE" --timeout=180s
 
-echo "==> [7/8] Subindo Backend (1 -> 3 réplicas para evitar race no ddl-auto=update) e Frontend (3 réplicas)..."
-kubectl apply -f "$K8S_DIR/backend/configmap.yaml"
-kubectl apply -f "$K8S_DIR/backend/deployment.yaml"
-kubectl apply -f "$K8S_DIR/frontend/deployment.yaml"
+echo "==> [8/9] Subindo Backend (1 -> 3 réplicas) e Frontend (3 réplicas)..."
+sed "s|192.168.1.241|${APP_VIP}|g" "$K8S_DIR/04-app/backend-configmap.yaml" | kubectl apply -f -
+sed "s|biketracker-app:latest|${BACKEND_IMAGE}|g" "$K8S_DIR/04-app/backend-deployment.yaml" | kubectl apply -f -
+sed "s|biketracker-front:latest|${FRONTEND_IMAGE}|g" "$K8S_DIR/04-app/frontend-deployment.yaml" | kubectl apply -f -
 
-# Evita concorrência na criação inicial do schema Hibernate na primeira subida
+# Evita race condition na criação inicial do schema Hibernate na primeira subida
 kubectl scale deployment/app -n "$NAMESPACE" --replicas=1
 kubectl rollout status deployment/app -n "$NAMESPACE" --timeout=240s
 kubectl scale deployment/app -n "$NAMESPACE" --replicas=3
 kubectl rollout status deployment/app -n "$NAMESPACE" --timeout=240s
-kubectl rollout status deployment/front -n "$NAMESPACE" --timeout=120s
+kubectl rollout status deployment/front -n "$NAMESPACE" --timeout=180s
 
-echo "==> [8/8] Aplicando Ingress HTTPS (Traefik) e Dashboard Headlamp..."
-kubectl apply -f "$K8S_DIR/ingress/traefik.yaml"
-kubectl apply -f "$K8S_DIR/dashboard/headlamp.yaml"
+echo "==> [9/9] Aplicando IngressRoutes HTTP (Traefik) no vIP ${APP_VIP}..."
+kubectl apply -f "$K8S_DIR/01-networking/ingress-routes.yaml"
+
+if [[ "$RUN_SEED" == "true" ]]; then
+  echo ""
+  echo "==> Verificando se o banco precisa ser populado (--seed)..."
+  PRIMARY_POD=$(kubectl get pods -n "$NAMESPACE" -l cnpg.io/cluster=biketracker-db,cnpg.io/instanceRole=primary -o jsonpath='{.items[0].metadata.name}')
+  EXISTING_USERS=$(kubectl exec -n "$NAMESPACE" "$PRIMARY_POD" -c postgres -- \
+    psql -U postgres -d postgres -tAc "SELECT COUNT(*) FROM users WHERE email = 'lucas@biketracker.com';" 2>/dev/null || echo "0")
+  if [[ "${EXISTING_USERS// /}" -gt 0 ]]; then
+    echo "    Banco já populado (usuário lucas@biketracker.com existente). Ignorando seed."
+  else
+    python3 "$K8S_DIR/scripts/seed-data.py" --url "http://${APP_VIP}"
+  fi
+fi
 
 echo ""
 echo "=================================================================="
-echo " Deploy concluído! Acesse: https://localhost"
+echo " Deploy concluído! Sistema disponível em: http://${APP_VIP}/"
+echo " Execute ./k8s/scripts/audit.sh para auditar todos os requisitos."
 echo "=================================================================="
 kubectl get pods -n "$NAMESPACE" -o wide
+
+if [[ "$RUN_AUDIT" == "true" ]]; then
+  echo ""
+  bash "$K8S_DIR/scripts/audit.sh" "$APP_VIP"
+fi

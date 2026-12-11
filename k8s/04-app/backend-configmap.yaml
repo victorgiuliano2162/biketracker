@@ -8,6 +8,6 @@ data:
   SPRING_DATASOURCE_URL: "jdbc:postgresql://biketracker-db-rw:5432/postgres"
   SPRING_DATASOURCE_USERNAME: "biketracker"
   MINIO_ENDPOINT: "http://minio:9000"
-  MINIO_PUBLIC_ENDPOINT: "https://localhost/minio"
-  APP_FRONTEND_URL: "https://localhost"
+  MINIO_PUBLIC_ENDPOINT: "http://192.168.1.241/minio"
+  APP_FRONTEND_URL: "http://192.168.1.241"
   JAVA_TOOL_OPTIONS: "-Xms256m -Xmx512m"

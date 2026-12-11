@@ -1,55 +1,76 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Script alinhado ao roteiro de apresentação e teste de falha de Projeto-Kubernetes-texto.pdf.
+# Modos:
+#   ./k8s/scripts/test-failover.sh              # Monitor contínuo oficial (curl 1 req/s no vIP)
+#   ./k8s/scripts/test-failover.sh --check-db   # Exibe nós, pods, Primary atual, grava e lê tabela failover_test
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+K8S_DIR="$ROOT_DIR/k8s"
+ENV_FILE="$K8S_DIR/cluster.env"
 NAMESPACE="biketracker"
 
-echo "==> 1. Estado atual dos pods nos 3 workers:"
-kubectl get pods -n "$NAMESPACE" -o wide
+MODE="monitor"
+VIP_ARG=""
 
-PRIMARY_POD=$(kubectl get pods -n "$NAMESPACE" \
-  -l cnpg.io/cluster=biketracker-db,role=primary \
-  -o jsonpath='{.items[0].metadata.name}')
-PRIMARY_NODE=$(kubectl get pod "$PRIMARY_POD" -n "$NAMESPACE" \
-  -o jsonpath='{.spec.nodeName}')
+for arg in "$@"; do
+  case "$arg" in
+    --monitor)
+      MODE="monitor"
+      ;;
+    --check-db)
+      MODE="check-db"
+      ;;
+    -h|--help)
+      echo "Uso:"
+      echo "  $0 [--monitor] [VIP]   # Executa o monitor curl (1 req/s) em http://<VIP>/"
+      echo "  $0 --check-db          # Mostra pods/nós, grava registro de teste e lista dados no Primary"
+      exit 0
+      ;;
+    *)
+      VIP_ARG="$arg"
+      ;;
+  esac
+done
+
+APP_VIP="$VIP_ARG"
+if [[ -z "$APP_VIP" && -f "$ENV_FILE" ]]; then
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
+fi
+APP_VIP="${APP_VIP:-192.168.1.241}"
+
+if [[ "$MODE" == "monitor" ]]; then
+  echo "Monitorando http://${APP_VIP}/ (Ctrl+C para encerrar)..."
+  while true; do
+    printf '%s ' "$(date +%T)"
+    curl -s -o /dev/null -m 2 -w '%{http_code}\n' "http://${APP_VIP}/" || true
+    sleep 1
+  done
+  exit 0
+fi
+
+echo "==> 1. Nós do cluster:"
+kubectl get nodes -o wide
 
 echo ""
-echo "==> 2. Primary atual do PostGIS: $PRIMARY_POD (no nó $PRIMARY_NODE)"
+echo "==> 2. Distribuição dos pods no namespace '$NAMESPACE':"
+kubectl get pods -n "$NAMESPACE" -o wide
 
-echo "==> 3. Gravando registro de teste no Primary antes da falha..."
+echo ""
+echo "==> 3. Instâncias PostGIS (Primary vs Replicas):"
+kubectl get pods -n "$NAMESPACE" -l cnpg.io/cluster=biketracker-db -L cnpg.io/instanceRole -o wide
+
+PRIMARY_POD=$(kubectl get pods -n "$NAMESPACE" \
+  -l cnpg.io/cluster=biketracker-db,cnpg.io/instanceRole=primary \
+  -o jsonpath='{.items[0].metadata.name}')
+PRIMARY_NODE=$(kubectl get pod "$PRIMARY_POD" -n "$NAMESPACE" -o jsonpath='{.spec.nodeName}')
+
+echo ""
+echo "==> 4. Gravando registro de verificação no Primary atual ($PRIMARY_POD em $PRIMARY_NODE)..."
 kubectl exec -n "$NAMESPACE" "$PRIMARY_POD" -c postgres -- \
   psql -U postgres -d postgres -c \
   "CREATE TABLE IF NOT EXISTS failover_test (id serial primary key, note text, created_at timestamptz default now());
-   INSERT INTO failover_test (note) VALUES ('antes-do-failover-no-$PRIMARY_POD');
-   SELECT * FROM failover_test;"
-
-echo ""
-echo "==> 4. Simulando queda do Primary ($PRIMARY_POD)..."
-kubectl delete pod "$PRIMARY_POD" -n "$NAMESPACE" --grace-period=0 --force
-
-echo "==> 5. Aguardando CloudNativePG promover uma das réplicas Standby para Primary..."
-for i in $(seq 1 40); do
-  NEW_PRIMARY=$(kubectl get pods -n "$NAMESPACE" \
-    -l cnpg.io/cluster=biketracker-db,role=primary \
-    -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
-  if [ -n "$NEW_PRIMARY" ] && [ "$NEW_PRIMARY" != "$PRIMARY_POD" ]; then
-    NEW_NODE=$(kubectl get pod "$NEW_PRIMARY" -n "$NAMESPACE" -o jsonpath='{.spec.nodeName}')
-    echo "    FAILOVER CONCLUÍDO em ~${i}s! Novo Primary: $NEW_PRIMARY (no nó $NEW_NODE)"
-    break
-  fi
-  sleep 1
-done
-
-echo ""
-echo "==> 6. Verificando persistência e escrita no novo Primary ($NEW_PRIMARY)..."
-kubectl exec -n "$NAMESPACE" "$NEW_PRIMARY" -c postgres -- \
-  psql -U postgres -d postgres -c \
-  "INSERT INTO failover_test (note) VALUES ('depois-do-failover-no-$NEW_PRIMARY');
-   SELECT * FROM failover_test;"
-
-echo ""
-echo "==> 7. Testando saúde da aplicação via https://localhost..."
-curl -sk https://localhost/api/health || curl -skI https://localhost | head -n 5
-
-echo ""
-echo "==> 8. Estado final dos pods (antigo Primary recriado automaticamente como Standby):"
-kubectl get pods -n "$NAMESPACE" -l cnpg.io/cluster=biketracker-db -L role -o wide
+   INSERT INTO failover_test (note) VALUES ('registro-em-${PRIMARY_POD}-(${PRIMARY_NODE})');
+   SELECT * FROM failover_test ORDER BY id;"

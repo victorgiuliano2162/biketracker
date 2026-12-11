@@ -110,6 +110,10 @@ Após isso, execute na raiz do projeto:
 docker compose up --build
 ```
 
+### Implantação em Kubernetes (k3s HA — 3 nós)
+
+Para implantar o sistema em cluster Kubernetes **k3s** de alta disponibilidade (3 servidores `control-plane + etcd + worker`, vIP único, 3 réplicas por componente e PostGIS replicado), consulte [k8s/README.md](k8s/README.md).
+
 ### Variáveis de ambiente
 
 Copie `.env.example` para `.env` e preencha os valores necessários:

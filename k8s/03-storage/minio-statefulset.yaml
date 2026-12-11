@@ -56,8 +56,6 @@ spec:
       labels:
         app: minio
     spec:
-      nodeSelector:
-        role: worker
       affinity:
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -75,6 +73,8 @@ spec:
             - --console-address
             - ":9001"
           env:
+            - name: MINIO_STORAGE_CLASS_STANDARD
+              value: "EC:2"
             - name: MINIO_ROOT_USER
               valueFrom:
                 secretKeyRef:

@@ -20,8 +20,6 @@ spec:
       labels:
         app: biketracker-front
     spec:
-      nodeSelector:
-        role: worker
       affinity:
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -31,7 +29,7 @@ spec:
               topologyKey: kubernetes.io/hostname
       containers:
         - name: front
-          image: biketracker-front:local
+          image: biketracker-front:latest
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -41,7 +39,9 @@ spec:
               path: /
               port: 80
             initialDelaySeconds: 3
-            periodSeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 2
           livenessProbe:
             httpGet:
               path: /

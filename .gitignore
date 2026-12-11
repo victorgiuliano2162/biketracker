@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+k8s/cluster.env
 *.pem
 *.key
 *.crt

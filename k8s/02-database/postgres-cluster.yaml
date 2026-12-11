@@ -21,10 +21,8 @@ spec:
     size: 2Gi
     storageClass: local-path
 
-  # Garante exatamente 1 pod PostGIS por nó worker (agent-0, agent-1, agent-2)
+  # Garante exatamente 1 pod PostGIS por nó do cluster (3 nós k3s server)
   affinity:
-    nodeSelector:
-      role: worker
     enablePodAntiAffinity: true
     topologyKey: kubernetes.io/hostname
     podAntiAffinityType: required
