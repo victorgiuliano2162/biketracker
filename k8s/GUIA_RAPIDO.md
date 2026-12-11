@@ -35,6 +35,10 @@ sudo ./k8s/scripts/install-node.sh --role init
 ```
 
 > Ao terminar, a VM 1 vai imprimir **dois comandos prontos** (com os IPs e o token gerados automaticamente).
+> Se fechar o terminal da VM 1 e precisar consultar o token ou os IPs novamente, rode na VM 1:
+> ```bash
+> cat k8s/cluster.env
+> ```
 
 ### Na VM 2 e na VM 3
 
