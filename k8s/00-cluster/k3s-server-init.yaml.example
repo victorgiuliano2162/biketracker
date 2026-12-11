@@ -3,7 +3,7 @@
 # pelo script k8s/scripts/install-node.sh --role init
 
 cluster-init: true
-token: "troque-por-um-token-seguro-de-32-chars"
+token: "biketracker2026"
 tls-san:
   - "192.168.1.240"
 disable:

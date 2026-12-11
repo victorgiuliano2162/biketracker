@@ -34,8 +34,8 @@ cd biketracker
 sudo ./k8s/scripts/install-node.sh --role init
 ```
 
-> Ao terminar, a VM 1 vai imprimir **dois comandos prontos** (com os IPs e o token gerados automaticamente).
-> Se fechar o terminal da VM 1 e precisar consultar o token ou os IPs novamente, rode na VM 1:
+> Ao terminar, a VM 1 vai imprimir **dois comandos prontos** (já com os IPs gerados automaticamente; o token padrão já é fixo em `biketracker2026`).
+> Se fechar o terminal da VM 1 e precisar consultar os IPs novamente, rode na VM 1:
 > ```bash
 > cat k8s/cluster.env
 > ```
@@ -46,10 +46,10 @@ Cole exatamente o comando que a VM 1 imprimiu para cada uma:
 
 ```bash
 # Exemplo na VM 2:
-sudo ./k8s/scripts/install-node.sh --role join --node-num 2 --cp-vip <CP_VIP> --app-vip <APP_VIP> --token <TOKEN>
+sudo ./k8s/scripts/install-node.sh --role join --node-num 2 --cp-vip <CP_VIP> --app-vip <APP_VIP>
 
 # Exemplo na VM 3:
-sudo ./k8s/scripts/install-node.sh --role join --node-num 3 --cp-vip <CP_VIP> --app-vip <APP_VIP> --token <TOKEN>
+sudo ./k8s/scripts/install-node.sh --role join --node-num 3 --cp-vip <CP_VIP> --app-vip <APP_VIP>
 ```
 
 ### Conferir os 3 nós (na VM 1)

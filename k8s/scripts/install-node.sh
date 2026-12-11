@@ -106,7 +106,7 @@ fi
 # Sobrescreve com argumentos da CLI, se informados
 CONTROL_PLANE_VIP="${ARG_CP_VIP:-${CONTROL_PLANE_VIP:-}}"
 APP_VIP="${ARG_APP_VIP:-${APP_VIP:-}}"
-K3S_TOKEN="${ARG_TOKEN:-${K3S_TOKEN:-}}"
+K3S_TOKEN="${ARG_TOKEN:-${K3S_TOKEN:-biketracker2026}}"
 VIP_INTERFACE="${ARG_INTERFACE:-${VIP_INTERFACE:-}}"
 K3S_VERSION="${K3S_VERSION:-v1.31.4+k3s1}"
 CNPG_VERSION="${CNPG_VERSION:-1.25.1}"
@@ -202,16 +202,14 @@ PY
   fi
 
   if [[ -z "$K3S_TOKEN" || "$K3S_TOKEN" == "troque-por-um-token-seguro-de-32-chars" ]]; then
-    K3S_TOKEN="$(openssl rand -hex 16)"
+    K3S_TOKEN="biketracker2026"
   fi
   NODE1_IP="$LOCAL_IP"
 else
-  for var in CONTROL_PLANE_VIP K3S_TOKEN; do
-    if [[ -z "${!var:-}" ]]; then
-      echo "ERRO: para --role join informe --cp-vip e --token (ou copie k8s/cluster.env da VM 1)." >&2
-      exit 1
-    fi
-  done
+  if [[ -z "${CONTROL_PLANE_VIP:-}" ]]; then
+    echo "ERRO: para --role join informe --cp-vip (ou copie k8s/cluster.env da VM 1)." >&2
+    exit 1
+  fi
   APP_VIP="${APP_VIP:-192.168.1.241}"
   NODE1_IP="${NODE1_IP:-$CONTROL_PLANE_VIP}"
 
@@ -335,10 +333,10 @@ if [[ "$ROLE" == "init" ]]; then
   echo "=================================================================="
   echo ""
   echo "# Na VM 2:"
-  echo "sudo ./k8s/scripts/install-node.sh --role join --node-num 2 --cp-vip ${CONTROL_PLANE_VIP} --app-vip ${APP_VIP} --token ${K3S_TOKEN}"
+  echo "sudo ./k8s/scripts/install-node.sh --role join --node-num 2 --cp-vip ${CONTROL_PLANE_VIP} --app-vip ${APP_VIP}"
   echo ""
   echo "# Na VM 3:"
-  echo "sudo ./k8s/scripts/install-node.sh --role join --node-num 3 --cp-vip ${CONTROL_PLANE_VIP} --app-vip ${APP_VIP} --token ${K3S_TOKEN}"
+  echo "sudo ./k8s/scripts/install-node.sh --role join --node-num 3 --cp-vip ${CONTROL_PLANE_VIP} --app-vip ${APP_VIP}"
   echo ""
   echo "# Depois que os 3 nós estiverem Ready, rode na VM 1:"
   echo "./k8s/scripts/deploy.sh --seed --audit"

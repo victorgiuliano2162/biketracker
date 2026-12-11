@@ -88,10 +88,10 @@ Após a primeira execução do workflow, marque ambos os pacotes como **Public**
 2. **Nas VMs 2 e 3:** cole exatamente os comandos impressos pela VM 1:
    ```bash
    # VM 2
-   sudo ./k8s/scripts/install-node.sh --role join --node-num 2 --cp-vip <CP_VIP> --app-vip <APP_VIP> --token <TOKEN>
+   sudo ./k8s/scripts/install-node.sh --role join --node-num 2 --cp-vip <CP_VIP> --app-vip <APP_VIP>
 
    # VM 3
-   sudo ./k8s/scripts/install-node.sh --role join --node-num 3 --cp-vip <CP_VIP> --app-vip <APP_VIP> --token <TOKEN>
+   sudo ./k8s/scripts/install-node.sh --role join --node-num 3 --cp-vip <CP_VIP> --app-vip <APP_VIP>
    ```
 
 3. Confirme os 3 nós `Ready` na VM 1:
