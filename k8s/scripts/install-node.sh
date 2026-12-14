@@ -129,7 +129,8 @@ if [[ -z "$DEFAULT_IFACE" ]]; then
 fi
 LOCAL_CIDR="$(ip -o -4 addr show dev "$DEFAULT_IFACE" | awk '{print $4; exit}')"
 LOCAL_IP="${LOCAL_CIDR%/*}"
-VIP_INTERFACE="${VIP_INTERFACE:-$DEFAULT_IFACE}"
+# Mantém VIP_INTERFACE vazio por padrão para que o kube-vip autodetecte a interface em cada nó
+# (evita quebrar nós com nomes de interface diferentes, ex.: wlan0 no host vs enp0s3/ens33 na VM).
 
 echo "==> Rede detectada: interface=${DEFAULT_IFACE}, IP=${LOCAL_CIDR}"
 
