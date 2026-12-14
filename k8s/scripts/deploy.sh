@@ -12,21 +12,32 @@ ENV_FILE="$K8S_DIR/cluster.env"
 NAMESPACE="biketracker"
 RUN_SEED=false
 RUN_AUDIT=false
+TARGET_NODES=3
 
-for arg in "$@"; do
-  case "$arg" in
+while [[ $# -gt 0 ]]; do
+  case "$1" in
     --seed)
       RUN_SEED=true
+      shift
       ;;
     --audit)
       RUN_AUDIT=true
+      shift
+      ;;
+    --nodes)
+      TARGET_NODES="${2:-}"
+      if [[ "$TARGET_NODES" != "2" && "$TARGET_NODES" != "3" ]]; then
+        echo "ERRO: --nodes aceita apenas 2 ou 3." >&2
+        exit 1
+      fi
+      shift 2
       ;;
     -h|--help)
-      echo "Uso: $0 [--seed] [--audit]"
+      echo "Uso: $0 [--nodes <2|3>] [--seed] [--audit]"
       exit 0
       ;;
     *)
-      echo "ERRO: argumento desconhecido '$arg'." >&2
+      echo "ERRO: argumento desconhecido '$1'." >&2
       exit 1
       ;;
   esac
@@ -60,10 +71,10 @@ for var in APP_VIP BACKEND_IMAGE FRONTEND_IMAGE CNPG_VERSION METALLB_VERSION; do
   fi
 done
 
-echo "==> [2/9] Verificando 3 nós k3s Ready..."
+echo "==> [2/9] Verificando ${TARGET_NODES} nós k3s Ready..."
 READY_NODES=$(kubectl get nodes --no-headers | awk '$2 == "Ready" {count++} END {print count+0}')
-if [[ "$READY_NODES" -lt 3 ]]; then
-  echo "ERRO: esperados 3 nós Ready, encontrados $READY_NODES." >&2
+if [[ "$READY_NODES" -lt "$TARGET_NODES" ]]; then
+  echo "ERRO: esperados ${TARGET_NODES} nós Ready, encontrados $READY_NODES." >&2
   kubectl get nodes -o wide >&2
   exit 1
 fi
@@ -76,14 +87,14 @@ kubectl rollout status daemonset/speaker -n metallb-system --timeout=180s
 
 sed "s|192.168.1.241|${APP_VIP}|g" "$K8S_DIR/01-networking/metallb-pool.yaml" | kubectl apply -f -
 
-echo "==> [4/9] Configurando Traefik como DaemonSet (3 nós) com vIP ${APP_VIP}..."
+echo "==> [4/9] Configurando Traefik como DaemonSet (${TARGET_NODES} nós) com vIP ${APP_VIP}..."
 sed "s|192.168.1.241|${APP_VIP}|g" "$K8S_DIR/01-networking/traefik-helmchartconfig.yaml" | kubectl apply -f -
-echo "    Aguardando DaemonSet/traefik ficar disponível nos 3 nós..."
+echo "    Aguardando DaemonSet/traefik ficar disponível nos ${TARGET_NODES} nós..."
 for i in $(seq 1 60); do
   if kubectl get daemonset traefik -n kube-system >/dev/null 2>&1; then
     DESIRED=$(kubectl get daemonset traefik -n kube-system -o jsonpath='{.status.desiredNumberScheduled}')
     READY=$(kubectl get daemonset traefik -n kube-system -o jsonpath='{.status.numberReady}')
-    if [[ -n "$DESIRED" && "$DESIRED" -ge 3 && "$READY" == "$DESIRED" ]]; then
+    if [[ -n "$DESIRED" && "$DESIRED" -ge "$TARGET_NODES" && "$READY" == "$DESIRED" ]]; then
       echo "    Traefik DaemonSet pronto ($READY/$DESIRED nós)."
       break
     fi
@@ -95,10 +106,10 @@ for i in $(seq 1 60); do
   sleep 3
 done
 
-echo "==> [5/9] Instalando operador CloudNativePG (v${CNPG_VERSION}) em modo HA (3 réplicas)..."
+echo "==> [5/9] Instalando operador CloudNativePG (v${CNPG_VERSION}) em modo HA (${TARGET_NODES} réplicas)..."
 kubectl apply --server-side -f \
   "https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-${CNPG_VERSION%.*}/releases/cnpg-${CNPG_VERSION}.yaml"
-kubectl scale deployment/cnpg-controller-manager -n cnpg-system --replicas=3
+kubectl scale deployment/cnpg-controller-manager -n cnpg-system --replicas="${TARGET_NODES}"
 kubectl rollout status deployment/cnpg-controller-manager -n cnpg-system --timeout=180s
 
 echo "==> [6/9] Criando namespace e Secrets (a partir de .env)..."
@@ -135,22 +146,31 @@ kubectl create secret generic biketracker-db-auth \
   --from-literal=password="${POSTGRES_PASSWORD}" \
   --dry-run=client -o yaml | kubectl apply -f -
 
-echo "==> [7/9] Subindo PostGIS HA (1 Primary + 2 Standby) e MinIO Distributed HA (3 pods x 2 PVCs)..."
-kubectl apply -f "$K8S_DIR/02-database/postgres-cluster.yaml"
-kubectl apply -f "$K8S_DIR/03-storage/minio-statefulset.yaml"
+echo "==> [7/9] Subindo PostGIS HA (${TARGET_NODES} instâncias) e MinIO Distributed HA (${TARGET_NODES} pods x 2 PVCs)..."
+if [[ "$TARGET_NODES" -eq 2 ]]; then
+  sed "s|instances: 3|instances: 2|g" "$K8S_DIR/02-database/postgres-cluster.yaml" | kubectl apply -f -
+  sed -e "s|replicas: 3|replicas: 2|g" -e "s|minio-{0...2}|minio-{0...1}|g" "$K8S_DIR/03-storage/minio-statefulset.yaml" | kubectl apply -f -
+else
+  kubectl apply -f "$K8S_DIR/02-database/postgres-cluster.yaml"
+  kubectl apply -f "$K8S_DIR/03-storage/minio-statefulset.yaml"
+fi
 
 kubectl wait --for=condition=Ready cluster/biketracker-db -n "$NAMESPACE" --timeout=300s
 kubectl rollout status statefulset/minio -n "$NAMESPACE" --timeout=180s
 
-echo "==> [8/9] Subindo Backend (1 -> 3 réplicas) e Frontend (3 réplicas)..."
+echo "==> [8/9] Subindo Backend (1 -> ${TARGET_NODES} réplicas) e Frontend (${TARGET_NODES} réplicas)..."
 sed "s|192.168.1.241|${APP_VIP}|g" "$K8S_DIR/04-app/backend-configmap.yaml" | kubectl apply -f -
 sed "s|biketracker-app:latest|${BACKEND_IMAGE}|g" "$K8S_DIR/04-app/backend-deployment.yaml" | kubectl apply -f -
-sed "s|biketracker-front:latest|${FRONTEND_IMAGE}|g" "$K8S_DIR/04-app/frontend-deployment.yaml" | kubectl apply -f -
+if [[ "$TARGET_NODES" -eq 2 ]]; then
+  sed -e "s|biketracker-front:latest|${FRONTEND_IMAGE}|g" -e "s|replicas: 3|replicas: 2|g" "$K8S_DIR/04-app/frontend-deployment.yaml" | kubectl apply -f -
+else
+  sed "s|biketracker-front:latest|${FRONTEND_IMAGE}|g" "$K8S_DIR/04-app/frontend-deployment.yaml" | kubectl apply -f -
+fi
 
 # Evita race condition na criação inicial do schema Hibernate na primeira subida
 kubectl scale deployment/app -n "$NAMESPACE" --replicas=1
 kubectl rollout status deployment/app -n "$NAMESPACE" --timeout=240s
-kubectl scale deployment/app -n "$NAMESPACE" --replicas=3
+kubectl scale deployment/app -n "$NAMESPACE" --replicas="${TARGET_NODES}"
 kubectl rollout status deployment/app -n "$NAMESPACE" --timeout=240s
 kubectl rollout status deployment/front -n "$NAMESPACE" --timeout=180s
 
