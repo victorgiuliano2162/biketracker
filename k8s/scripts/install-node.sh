@@ -303,7 +303,16 @@ EOF
 fi
 
 echo "==> [5/6] Instalando k3s server (${K3S_VERSION})..."
-curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="${K3S_VERSION}" sh -s - server
+CACHE_DIR="$K8S_DIR/.cache"
+if [[ -f "$CACHE_DIR/install.sh" && -f "$CACHE_DIR/k3s" && -f "$CACHE_DIR/k3s-airgap-images-amd64.tar.zst" ]]; then
+  echo "    Usando cache offline em ${CACHE_DIR}..."
+  install -m 755 "$CACHE_DIR/k3s" /usr/local/bin/k3s
+  mkdir -p /var/lib/rancher/k3s/agent/images
+  cp -f "$CACHE_DIR"/*.tar* /var/lib/rancher/k3s/agent/images/
+  INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_VERSION="${K3S_VERSION}" bash "$CACHE_DIR/install.sh" server
+else
+  curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="${K3S_VERSION}" sh -s - server
+fi
 
 echo "==> [6/6] Configurando kubectl automaticamente..."
 TARGET_USER="${SUDO_USER:-root}"

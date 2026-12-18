@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 k8s/cluster.env
+k8s/.cache/
 *.pem
 *.key
 *.crt

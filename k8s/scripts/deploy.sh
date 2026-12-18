@@ -156,6 +156,9 @@ else
 fi
 
 kubectl wait --for=condition=Ready cluster/biketracker-db -n "$NAMESPACE" --timeout=300s
+PRIMARY_DB_POD=$(kubectl get pods -n "$NAMESPACE" -l cnpg.io/cluster=biketracker-db,cnpg.io/instanceRole=primary -o jsonpath='{.items[0].metadata.name}')
+kubectl exec -n "$NAMESPACE" "$PRIMARY_DB_POD" -c postgres -- \
+  psql -U postgres -d postgres -c "GRANT ALL ON SCHEMA public TO biketracker; ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO biketracker;" >/dev/null
 kubectl rollout status statefulset/minio -n "$NAMESPACE" --timeout=180s
 
 echo "==> [8/9] Subindo Backend (1 -> ${TARGET_NODES} réplicas) e Frontend (${TARGET_NODES} réplicas)..."
@@ -179,6 +182,13 @@ kubectl apply -f "$K8S_DIR/01-networking/ingress-routes.yaml"
 
 if [[ "$RUN_SEED" == "true" ]]; then
   echo ""
+  echo "==> Aguardando Traefik rotear http://${APP_VIP}/api/health..."
+  for i in $(seq 1 30); do
+    if curl -sf "http://${APP_VIP}/api/health" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 2
+  done
   echo "==> Verificando se o banco precisa ser populado (--seed)..."
   PRIMARY_POD=$(kubectl get pods -n "$NAMESPACE" -l cnpg.io/cluster=biketracker-db,cnpg.io/instanceRole=primary -o jsonpath='{.items[0].metadata.name}')
   EXISTING_USERS=$(kubectl exec -n "$NAMESPACE" "$PRIMARY_POD" -c postgres -- \
